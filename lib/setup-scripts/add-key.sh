@@ -14,7 +14,7 @@ function gen-key-unencrypted {( set -eu # 1: usage
 ## Uses the hostname as a trivial key.
 function gen-key-hostname {( set -eu # 1: usage
     usage=$1
-    if [[ ! "$usage" =~ ^(luks/keystore-@{config.networking.hostName!hashString.sha256:0:8}/.*)$ ]] ; then printf 'The trivial »hostname« key mode is only available for the keystore itself.\n' 1>&2 ; \exit 1 ; fi
+    if [[ ! "$usage" =~ ^(luks/@{config.setup.keystore.name}/.*)$ ]] ; then printf 'The trivial »hostname« key mode is only available for the keystore itself.\n' 1>&2 ; \exit 1 ; fi
     printf %s "@{config.networking.hostName}"
 )}
 
@@ -22,14 +22,14 @@ function gen-key-hostname {( set -eu # 1: usage
 function gen-key-usb-part {( set -eu # 1: usage
     usage=$1
     if [[ ! "$usage" =~ ^(luks/keystore-[^/]+/[1-8])$ ]] ; then printf '»usb-part« key mode is only available for the keystore itself.\n' 1>&2 ; \exit 1 ; fi
-    bootkeyPartlabel=bootkey-"@{config.networking.hostName!hashString.sha256:0:8}"
+    bootkeyPartlabel=bootkey-"@{config.setup.keystore.name#keystore-}"
     cat /dev/disk/by-partlabel/"$bootkeyPartlabel"
 )}
 
 ## Outputs a key by simply printing an different keystore entry (that must have been generated before).
 function gen-key-copy { # 1: _, 2: source
     local source=$2
-    local keystore=${args[keystore]:-/run/keystore-@{config.networking.hostName!hashString.sha256:0:8}}
+    local keystore=${args[keystore]:-/run/@{config.setup.keystore.name}}
     cat "$keystore"/"$source".key
 }
 
@@ -48,7 +48,7 @@ function gen-key-password {( set -eu # 1: usage
 ## Generates a key by prompting for (or reusing) a »$user«'s password, combining it with »$keystore/home/$user.key«.
 function gen-key-home-composite { set -eu # 1: usage, 2: user
     local usage=$1 ; local user=$2
-    local keystore=${args[keystore]:-/run/keystore-@{config.networking.hostName!hashString.sha256:0:8}}
+    local keystore=${args[keystore]:-/run/@{config.setup.keystore.name}}
     if [[ ${!userPasswords[@]} && ${userPasswords[$user]:-} ]] ; then
         local password=${userPasswords[$user]}
     else

@@ -38,9 +38,11 @@ Using a sime filesystem with external backup tools is possible yet suboptimal fo
 
 As long as the amount of `temp` data can be expected to stay within reasonable bounds, `tmpfs`es and swap can also be used to back the `temp` data.
 
-The disk/partition declaration and the installer tooling refer to disks by GPT `partlabel`. They require the labels to be unique not only within a single target host, but also between the host that does the installation and the one being installed. It is therefore highly advisable (and in some places maybe implicitly expected) that the labels contain a unique host identifier, for example:
+The disk/partition declaration and the installer tooling refer to disks by GPT `partlabel`. They require the labels to be unique not only within a single target host, but also between the host that does the installation and the one being installed. It is therefore highly advisable (and in some places maybe implicitly expected) that the labels contain a unique host identifier.
+The labels (and ZFS pool names) created by this module use `setup.temproot.labelSuffix` (by default a shortened hash over the host name), the [keystore](./keystore.nix.md) and [boot partition](./bootpart.nix.md) have their own `name` options (using the same hash by default).
+The examples below refer to the suffix as:
 ```nix
-let hash = builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName); in # ...
+let hash = config.setup.temproot.labelSuffix; in # ...
 ```
 
 
@@ -98,12 +100,13 @@ On a less beefy system, but also with less data to manage, `tmpfs` works fine fo
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: moduleArgs@{ config, options, pkgs, lib, utils, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) setup preMountCommands;
     types = moduleArgs.lib.types;
-    cfg = config.${setup}.temproot; opts = options.${setup}.temproot;
+    cfg = config.setup.temproot; opts = options.setup.temproot;
     systemdInitrd = lib.versionAtLeast moduleArgs.lib.trivial.release "26.11" || config.boot.initrd.systemd.enable; # (scripted initrd and the option were removed in 26.11)
-    hash = builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName);
+    hash = cfg.labelSuffix;
     keep = if cfg.remote.type == "none" then "local" else "remote"; # preferred place for data that should be kept
+    mountDir = type: (cfg.${type}.mounts."/${type}" or { target = "/${type}"; }).target; # (possibly relocated) mount point of »/local« or »/remote«
+    localDir = mountDir "local"; keepDir = mountDir keep;
 
     optionsFor = type: desc: lib.fun.mergeAttrsRecursive [ ({
         zfs.dataset = lib.mkOption { description = "Dataset path under which to create the ${desc} »${type}« datasets."; type = types.str; default = "rpool-${hash}/${type}"; };
@@ -115,7 +118,7 @@ dirname: inputs: moduleArgs@{ config, options, pkgs, lib, utils, ... }: let lib 
         mounts = lib.mkOption {
             description = "Locations ${if type == "temp" then "(in addition to »/«)" else ""} where a ${desc} filesystem should be mounted. Some are declared by default but may be removed by setting them to »null«.";
             type = lib.fun.types.attrsOfSubmodules ({ name, ... }: { options = {
-                target = lib.mkOption { description = "Attribute name as the mount target path."; type = types.strMatching ''^/.*[^/]$''; default = name; readOnly = true; };
+                target = lib.mkOption { description = "Mount target path. Defaults to the attribute name, which remains the identifier of the mount (e.g. to change the location of »/local« or »/remote«, set their ».target«). Only change this if you have a really good reason to do so."; type = types.strMatching ''^/.*[^/]$''; default = name; };
                 source = lib.mkOption { description = "Relative source path of the mount. (Irrelevant for »tmpfs«.)"; type = types.str; default = builtins.substring 1 (builtins.stringLength name - 1) name; };
                 uid = lib.mkOption { description = "UID owning the mounted target."; type = types.ints.unsigned; default = 0; };
                 gid = lib.mkOption { description = "GID owning the mounted target."; type = types.ints.unsigned; default = 0; };
@@ -134,8 +137,13 @@ dirname: inputs: moduleArgs@{ config, options, pkgs, lib, utils, ... }: let lib 
     zfsNoSyncProps = { sync = "disabled"; logbias = "throughput"; }; # According to the documentation, »logbias« should be irrelevant without sync (i.e. no logging), but some claim setting it to »throughput« still improves performance.
 in {
 
-    options = { ${setup}.temproot = {
+    options = { setup.temproot = {
         enable = lib.mkEnableOption "filesystem layouts with ephemeral root";
+
+        labelSuffix = lib.mkOption { description = ''
+            The host-dependent ID to use in the partition labels (and LUKS device names) and ZFS pool names (»rpool-«, »local-«, »swap-« + »<labelSuffix>«) that this module creates.
+            Defaults to a shortened hash over the host name. (»setup.keystore.name« and »setup.bootpart.name« use the same hash by default, but are independent.)
+        ''; type = lib.types.strMatching "^[a-z0-9]{8}$"; default = builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName); defaultText = lib.literalExpression ''builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName)''; };
 
         # Settings for filesystems that will be cleared on reboot:
         temp = {
@@ -184,20 +192,18 @@ in {
 
     in lib.mkIf cfg.enable (lib.mkMerge ([ ({
 
-        ${setup} = {
-            temproot.temp.mounts = {
-                "/tmp" = { mode = "1777"; };
-                #"/nix/var/nix/builds" = { source = "build"; mode = "750"; }; # New temp dir location for nix builds. But it may actually make sense to keep that on the same FS as the store, to allow moving results.
-            };
-            temproot.local.mounts = {
-                "/local" = { source = "system"; mode = "755"; extraFsConfig = { neededForBoot = lib.mkIf (config.${setup}.temproot.remote.type == "none") (lib.mkDefault true); }; }; # (see "/remote")
-                "/nix" = { zfsProps = zfsNoSyncProps; mode = "755"; }; # this (or /nix/store) is required
-                "/var/log" = { source = "logs"; mode = "755"; };
-                # »/swap« is used by »cfg.swap.asPartition = false«
-            };
-            temproot.remote.mounts = {
-                "/remote" = { source = "system"; mode = "755"; extraFsConfig = { neededForBoot = lib.mkDefault true; }; }; # if any secrets need to be picked up by »activate«, they should be here
-            };
+        setup.temproot.temp.mounts = {
+            "/tmp" = { mode = "1777"; };
+            #"/nix/var/nix/builds" = { source = "build"; mode = "750"; }; # New temp dir location for nix builds. But it may actually make sense to keep that on the same FS as the store, to allow moving results.
+        };
+        setup.temproot.local.mounts = {
+            "/local" = { source = "system"; mode = "755"; extraFsConfig = { neededForBoot = lib.mkIf (config.setup.temproot.remote.type == "none") (lib.mkDefault true); }; }; # (see "/remote")
+            "/nix" = { zfsProps = zfsNoSyncProps; mode = "755"; }; # this (or /nix/store) is required
+            "/var/log" = { source = "logs"; mode = "755"; };
+            # »/swap« is used by »cfg.swap.asPartition = false«
+        };
+        setup.temproot.remote.mounts = {
+            "/remote" = { source = "system"; mode = "755"; extraFsConfig = { neededForBoot = lib.mkDefault true; }; }; # if any secrets need to be picked up by »activate«, they should be here
         };
 
         boot = if options.boot?tmp then { tmp.useTmpfs = false; } else { tmpOnTmpfs = false; }; # This would create a systemd mount unit for »/tmp«.
@@ -205,7 +211,7 @@ in {
 
     }) ({ # Make each individual attribute on »setup.temproot.*.mountOptions« a default, instead of having them be the default as a set:
 
-        ${setup}.temproot = let
+        setup.temproot = let
             it = { mountOptions = { nosuid = lib.mkOptionDefault true; nodev = lib.mkOptionDefault true; noatime = lib.mkOptionDefault true; }; };
         in { temp = it; local = it; remote = it; };
 
@@ -216,8 +222,8 @@ in {
         environment.etc = lib.fun.mapMerge ({ path, ... }: lib.optionalAttrs (lib.hasPrefix "/etc/" path) (let
             rel = lib.removePrefix "/etc/" path;
         in {
-            "${rel}".source = lib.mkDefault "/${keep}/etc/${rel}";
-            "${rel}.pub".source = lib.mkDefault "/${keep}/etc/${rel}.pub";
+            "${rel}".source = lib.mkDefault "${keepDir}/etc/${rel}";
+            "${rel}.pub".source = lib.mkDefault "${keepDir}/etc/${rel}.pub";
         })) (config.services.openssh.hostKeys);
 
         systemd.tmpfiles.rules = [ # keep in mind: this does not get applied super early ...
@@ -225,20 +231,20 @@ in {
             # »/var/lib/nixos« remains ephemeral. Where it matters, explicitly define a U/GID!
 
             # root's command history
-            "f                                                            /${keep}/root/.bash_history                     0600  root  root  -"
-            "L+ /root/.bash_history                  - - - -            ../${keep}/root/.bash_history"
-            "f                                                            /${keep}/root/.local/share/nix/repl-history     0600  root  root  -"
-            "L+ /root/.local/share/nix/repl-history  - - - -   ../../../../${keep}/root/.local/share/nix/repl-history"
+            "f                                                            ${keepDir}/root/.bash_history                     0600  root  root  -"
+            "L+ /root/.bash_history                  - - - -            ..${keepDir}/root/.bash_history"
+            "f                                                            ${keepDir}/root/.local/share/nix/repl-history     0600  root  root  -"
+            "L+ /root/.local/share/nix/repl-history  - - - -   ../../../..${keepDir}/root/.local/share/nix/repl-history"
 
-            "d /${keep}/etc/ssh/                               0755  root  root   -  -"
+            "d ${keepDir}/etc/ssh/                               0755  root  root   -  -"
         ];
 
         fileSystems = { # this does get applied early
             # (on systems without hardware clock, this allows systemd to provide an at least monolithic time after restarts)
-            "/var/lib/systemd/timesync" = { device = "/local/var/lib/systemd/timesync"; fsType = "none"; options = [ "bind" ]; };
+            "/var/lib/systemd/timesync" = { device = "${localDir}/var/lib/systemd/timesync"; fsType = "none"; options = [ "bind" ]; };
             # save persistent timer states
-            "/var/lib/systemd/timers" = { device = "/local/var/lib/systemd/timers"; fsType = "none"; options = [ "bind" ]; };
-            "/var/lib/bluetooth" = lib.mkIf (config.hardware.bluetooth.enable) { device = "/${keep}/var/lib/bluetooth"; fsType = "none"; options = [ "bind" ]; };
+            "/var/lib/systemd/timers" = { device = "${localDir}/var/lib/systemd/timers"; fsType = "none"; options = [ "bind" ]; };
+            "/var/lib/bluetooth" = lib.mkIf (config.hardware.bluetooth.enable) { device = "${keepDir}/var/lib/bluetooth"; fsType = "none"; options = [ "bind" ]; };
         };
 
         security.sudo.extraConfig = "Defaults lecture=never"; # default is »once«, but we'd forget that we did that
@@ -248,7 +254,7 @@ in {
         device = "/dev/${if cfg.swap.encrypted then "mapper" else "disk/by-partlabel"}/swap-${hash}";
     in {
 
-        ${setup} = {
+        setup = {
             disks.partitions."swap-${hash}" = { type = lib.mkDefault "8200"; size = lib.mkDefault cfg.swap.size; order = lib.mkDefault 1250; };
             keystore.enable = lib.mkIf cfg.swap.encrypted true;
             keystore.keys."luks/swap-${hash}/0" = lib.mkIf cfg.swap.encrypted (lib.mkOptionDefault "random");
@@ -266,12 +272,12 @@ in {
 
         # TODO: this would probably be better implemented by creating a single /.temp tmpfs with a decent size restriction, and then bind-mounting all other mount points into that pool (or at least do that for any locations that are non-root writable?)
 
-        fileSystems = lib.mapAttrs (target: args@{ uid, gid, mode, ... }: (lib.mkMerge ((
-            map (def: def.${target}.extraFsConfig or { }) opts.${type}.mounts.definitions
+        fileSystems = lib.mapAttrs' (name: args@{ target, uid, gid, mode, ... }: lib.nameValuePair target (lib.mkMerge ((
+            map (def: def.${name}.extraFsConfig or { }) opts.${type}.mounts.definitions
         ) ++ [ (rec {
             fsType = "tmpfs"; device = "tmpfs";
             options = optionsToList (args.options // { uid = toString uid; gid = toString gid; mode = mode; });
-        }) ]))) ({ "/" = { options = { }; uid = 0; gid = 0; mode = "755"; }; } // cfg.${type}.mounts);
+        }) ]))) ({ "/" = { target = "/"; options = { }; uid = 0; gid = 0; mode = "755"; }; } // cfg.${type}.mounts);
 
 
     })) (lib.mkIf (cfg.temp.type == "zfs") (let
@@ -309,7 +315,7 @@ in {
     in {
 
         # TODO: fsck
-        ${setup} = {
+        setup = {
             disks.partitions."local-${hash}" = {
                 type = "8300"; order = lib.mkDefault 1000; disk = lib.mkDefault "primary"; size = lib.mkDefault (if cfg.remote.type == "none" then null else "50%");
             };
@@ -355,13 +361,13 @@ in {
 
     })) (lib.mkIf (cfg.remote.type == "none") {
 
-        systemd.tmpfiles.rules = [ (lib.fun.mkTmpfile { type = "L+"; path = "/remote"; argument = "local"; }) ]; # for compatibility (but use a symlink to make clear that this is not actually a separate mount)
+        systemd.tmpfiles.rules = [ (lib.fun.mkTmpfile { type = "L+"; path = "/remote"; argument = lib.removePrefix "/" localDir; }) ]; # for compatibility (but use a symlink to make clear that this is not actually a separate mount)
 
 
     }) ] ++ (map (type: (lib.mkIf (cfg.${type}.type == "bind") {
 
-        fileSystems = lib.mkMerge [ (lib.mapAttrs (target: args@{ source, uid, gid, mode, extraFsConfig, ... }: (lib.mkMerge ((
-            map (def: def.${target}.extraFsConfig or { }) opts.${type}.mounts.definitions
+        fileSystems = lib.mkMerge [ (lib.mapAttrs' (name: args@{ target, source, uid, gid, mode, extraFsConfig, ... }: lib.nameValuePair target (lib.mkMerge ((
+            map (def: def.${name}.extraFsConfig or { }) opts.${type}.mounts.definitions
         ) ++ [ (rec {
             device = "${cfg.${type}.bind.source}/${source}"; fsType = "none";
             options = optionsToList (args.options // { bind = true; });
@@ -372,7 +378,7 @@ in {
                 chmod ${mode} -- ${lib.escapeShellArg device}
             '';
         }) ]))) cfg.${type}.mounts) {
-            ${cfg.${type}.bind.source} = { neededForBoot = lib.any utils.fsNeededForBoot (lib.attrValues (builtins.intersectAttrs cfg.${type}.mounts config.fileSystems)); };
+            ${cfg.${type}.bind.source} = { neededForBoot = lib.any (mount: utils.fsNeededForBoot config.fileSystems.${mount.target}) (lib.attrValues cfg.${type}.mounts); };
         } ];
 
 
@@ -380,10 +386,10 @@ in {
         dataset = cfg.${type}.zfs.dataset;
     in {
 
-        ${setup} = {
+        setup = {
             zfs.enable = true;
             zfs.pools.${lib.head (builtins.split "/" dataset)} = { }; # ensure the pool exists (all properties can be adjusted)
-            keystore.keys."zfs/${dataset}" = lib.mkIf (type == "remote" && config.${setup}.keystore.enable) (lib.mkOptionDefault "random"); # the entire point of ZFS remote are backups, and those should be encrypted
+            keystore.keys."zfs/${dataset}" = lib.mkIf (type == "remote" && config.setup.keystore.enable) (lib.mkOptionDefault "random"); # the entire point of ZFS remote are backups, and those should be encrypted
 
             zfs.datasets = {
                 ${dataset} = {
@@ -393,7 +399,7 @@ in {
                 "${dataset}/root" = {
                     mount = true; props = { canmount = "noauto"; mountpoint = "/"; }; mode = "755";
                 };
-            }  else { }) // (lib.fun.mapMerge (target: { source, options, zfsProps, uid, gid, mode, ... }: {
+            }  else { }) // (lib.fun.mapMerge (name: { target, source, options, zfsProps, uid, gid, mode, ... }: {
                 "${dataset}/${source}" = {
                     mount = if (options.noauto or false) == true then "noauto" else true; inherit uid gid mode;
                     props = { canmount = "noauto"; mountpoint = target; } // zfsProps;
@@ -405,11 +411,11 @@ in {
             )) cfg.${type}.mounts);
         };
 
-        fileSystems = lib.mapAttrs (target: args: (lib.mkMerge ((
-            map (def: def.${target}.extraFsConfig or { }) opts.${type}.mounts.definitions
+        fileSystems = lib.mapAttrs' (name: args: lib.nameValuePair args.target (lib.mkMerge ((
+            map (def: def.${name}.extraFsConfig or { }) opts.${type}.mounts.definitions
         ) ++ [ (rec {
             options = optionsToList args.options;
-        }) ]))) ((if type == "temp" then { "/" = { options = { }; }; } else { }) // cfg.${type}.mounts);
+        }) ]))) ((if type == "temp" then { "/" = { target = "/"; options = { }; }; } else { }) // cfg.${type}.mounts);
 
     }))) [ "temp" "local" "remote" ])));
 

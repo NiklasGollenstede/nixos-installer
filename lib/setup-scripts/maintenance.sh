@@ -241,7 +241,7 @@ Creates a random static key on a new key partition on the GPT partitioned »$blo
 To create/clear the GPT beforehand, run: $ sgdisk --zap-all "$blockDev"
 EOD
 function add-bootkey-to-keydev {
-    local blockDev=$1 ; local bootkeyPartlabel=bootkey-@{config.networking.hostName!hashString.sha256:0:8}
+    local blockDev=$1 ; local bootkeyPartlabel=bootkey-@{config.setup.keystore.name#keystore-}
     @{native.gptfdisk}/bin/sgdisk --new=0:0:+1 --change-name=0:"$bootkeyPartlabel" --typecode=0:8301 "$blockDev" || return # create new 1 sector (512b) partition
     @{native.parted}/bin/partprobe "$blockDev" && @{native.systemd}/bin/udevadm settle -t 15 || return # wait for partitions to update
     { </dev/urandom tr -dc 0-9a-f || true ; } | head -c 512 >/dev/disk/by-partlabel/"$bootkeyPartlabel" || return
@@ -253,8 +253,8 @@ For the exit traps to trigger on exit from the calling script / shell, this can'
 See »open-system«'s implementation for some example calls to this function.
 EOD
 function mount-keystore-luks {
-    local keystore=${args[keystore]:-/run/keystore-@{config.networking.hostName!hashString.sha256:0:8}}
-    local device=keystore-@{config.networking.hostName!hashString.sha256:0:8}
+    local keystore=${args[keystore]:-/run/@{config.setup.keystore.name}}
+    local device=@{config.setup.keystore.name}
     mkdir -p -- "$keystore" && prepend_trap "rmdir $( printf '%q' "$keystore" )" EXIT || return
     @{native.cryptsetup}/bin/cryptsetup open "$@" /dev/disk/by-partlabel/$device $device && prepend_trap "@{native.cryptsetup}/bin/cryptsetup close $device" EXIT || return
     @{native.util-linux}/bin/mount -o nodev,umask=0077,fmask=0077,dmask=0077,ro /dev/mapper/$device "$keystore" && prepend_trap "@{native.util-linux}/bin/umount $( printf '%q' "$keystore" )" EXIT || return
@@ -268,7 +268,7 @@ function mount-keystore-default { # ...: indices
     local indices=( "$@" ) ; if [[ ${#indices[@]} == 0 ]] ; then indices=( $( seq 0 7 ) ) ; fi
     echo 'Opening keystore with default keys (This may cause prompts to re-generate keys, but those are not persisted. Skip to the next prompt/method with Ctrl+D.):'
     for index in "${indices[@]}" ; do
-        local usage=luks/keystore-@{config.networking.hostName!hashString.sha256:0:8}/$index
+        local usage=luks/@{config.setup.keystore.name}/$index
         if [[ ! @{config.setup.keystore.keys[$usage]} ]] ; then continue ; fi
         local method=@{config.setup.keystore.keys[$usage]%%=*}
         local options=@{config.setup.keystore.keys[$usage]:$(( ${#method} + 1 ))}
@@ -302,9 +302,9 @@ function open-system {
     done
     @{native.systemd}/bin/udevadm settle -t 15 || true # sometimes partitions aren't quite made available yet
 
-    if [[ @{config.setup.keystore.enable} && ! -e /dev/mapper/keystore-@{config.networking.hostName!hashString.sha256:0:8} ]] ; then # Try a bunch of approaches for opening the keystore:
+    if [[ @{config.setup.keystore.enable} && ! -e /dev/mapper/@{config.setup.keystore.name} ]] ; then # Try a bunch of approaches for opening the keystore:
         mount-keystore-luks --key-file=<( printf %s "@{config.networking.hostName}" ) || # costs nothing to try
-        mount-keystore-luks --key-file=/dev/disk/by-partlabel/bootkey-@{config.networking.hostName!hashString.sha256:0:8} || # costs nothing to try
+        mount-keystore-luks --key-file=/dev/disk/by-partlabel/bootkey-@{config.setup.keystore.name#keystore-} || # costs nothing to try
         mount-keystore-default || # should always be applicable
         mount-keystore-luks || # (getting desperate)
         return # oh well

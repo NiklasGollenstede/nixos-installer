@@ -10,15 +10,13 @@ Additionally, this module sets some defaults for ZFS (but only in an "always bet
 
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
-dirname: inputs: moduleArgs@{ config, options, pkgs, lib, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) setup;
+dirname: inputs: moduleArgs@{ config, options, pkgs, lib, utils, ... }: let lib = inputs.self.lib.__internal__; in let
     types = moduleArgs.lib.types;
-    cfg = config.${setup}.zfs;
+    cfg = config.setup.zfs;
     systemdInitrd = lib.versionAtLeast moduleArgs.lib.trivial.release "26.11" || config.boot.initrd.systemd.enable; # (scripted initrd and the option were removed in 26.11)
-    hash = builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName);
 in {
 
-    options.${setup} = { zfs = {
+    options = { setup.zfs = {
         enable = lib.mkEnableOption "NixOS managed ZFS pools and datasets";
 
         pools = lib.mkOption {
@@ -77,38 +75,36 @@ in {
         } else { }) cfg.datasets;
 
         ## Load keys (only) for (all) datasets that are declared as encryption roots and aren't disabled:
-        boot.zfs.requestEncryptionCredentials = lib.attrNames (lib.filterAttrs (name: { props, ... }: if props?keylocation then props.keylocation != "file:///dev/null" else config.${setup}.keystore.keys?"zfs/${name}") cfg.datasets);
+        boot.zfs.requestEncryptionCredentials = lib.attrNames (lib.filterAttrs (name: { props, ... }: if props?keylocation then props.keylocation != "file:///dev/null" else config.setup.keystore.keys?"zfs/${name}") cfg.datasets);
 
-        ${setup} = {
-            # Declare and set default properties for the root dataset of every pool:
-            zfs.datasets = lib.mapAttrs (name: { ... }: { props = {
-                # Properties to set at the root dataset of the root pool at its creation. All are inherited by default, but some can't be changed later.
-                devices = lib.mkOptionDefault "off"; # Don't allow character or block devices on the file systems, where they might be owned by non-root users.
-                setuid = lib.mkOptionDefault "off"; # Don't allow suid binaries (NixOS puts them in »/run/wrappers/«).
-                compression = lib.mkOptionDefault "lz4"; # Seems to be the best compromise between compression and CPU load.
-                atime = lib.mkOptionDefault "off"; relatime = lib.mkOptionDefault "on"; # Very much don't need access times at all.
+        # Declare and set default properties for the root dataset of every pool:
+        setup.zfs.datasets = lib.mapAttrs (name: { ... }: { props = {
+            # Properties to set at the root dataset of the root pool at its creation. All are inherited by default, but some can't be changed later.
+            devices = lib.mkOptionDefault "off"; # Don't allow character or block devices on the file systems, where they might be owned by non-root users.
+            setuid = lib.mkOptionDefault "off"; # Don't allow suid binaries (NixOS puts them in »/run/wrappers/«).
+            compression = lib.mkOptionDefault "lz4"; # Seems to be the best compromise between compression and CPU load.
+            atime = lib.mkOptionDefault "off"; relatime = lib.mkOptionDefault "on"; # Very much don't need access times at all.
 
-                acltype = lib.mkOptionDefault "posix"; # Enable ACLs (access control lists) on Linux; might be useful at some point. (»posix« is the same as »posixacl«, but this is the normalized form)
-                xattr = lib.mkOptionDefault "sa"; # Allow extended attributes and store them as system attributes, recommended with »acltype=posix«.
-                dnodesize = lib.mkOptionDefault "auto"; # Recommenced with »xattr=sa«. (A dnode is roughly equal to inodes, storing file directory or meta data.)
-                #normalization = lib.mkOptionDefault "formD"; # Don't enforce utf-8, and thus don't normalize file names; instead accept any byte stream as file name.
+            acltype = lib.mkOptionDefault "posix"; # Enable ACLs (access control lists) on Linux; might be useful at some point. (»posix« is the same as »posixacl«, but this is the normalized form)
+            xattr = lib.mkOptionDefault "sa"; # Allow extended attributes and store them as system attributes, recommended with »acltype=posix«.
+            dnodesize = lib.mkOptionDefault "auto"; # Recommenced with »xattr=sa«. (A dnode is roughly equal to inodes, storing file directory or meta data.)
+            #normalization = lib.mkOptionDefault "formD"; # Don't enforce utf-8, and thus don't normalize file names; instead accept any byte stream as file name.
 
-                canmount = lib.mkOptionDefault "off"; mountpoint = lib.mkOptionDefault "none"; # Assume the pool root is a "container", unless overwritten.
-            }; }) cfg.pools;
+            canmount = lib.mkOptionDefault "off"; mountpoint = lib.mkOptionDefault "none"; # Assume the pool root is a "container", unless overwritten.
+        }; }) cfg.pools;
 
-            # Might as well set some defaults for all partitions required (though for all but one at least some of the values will need to be changed):
-            disks.partitions = lib.fun.mapMergeUnique (name: { ${name} = { # (This also implicitly ensures that no partition is used twice for zpools.)
-                type = lib.mkDefault "bf00"; size = lib.mkOptionDefault null; order = lib.mkDefault 500;
-            }; }) (lib.fun.filterMismatching ''/|^(mirror|raidz[123]?|draid[123]?.*|spare|log|dedup|special|cache)$'' (lib.concatLists (lib.catAttrs "vdevArgs" (lib.attrValues cfg.pools))));
-        };
+        # Might as well set some defaults for all partitions required (though for all but one at least some of the values will need to be changed):
+        setup.disks.partitions = lib.fun.mapMergeUnique (name: { ${name} = { # (This also implicitly ensures that no partition is used twice for zpools.)
+            type = lib.mkDefault "bf00"; size = lib.mkOptionDefault null; order = lib.mkDefault 500;
+        }; }) (lib.fun.filterMismatching ''/|^(mirror|raidz[123]?|draid[123]?.*|spare|log|dedup|special|cache)$'' (lib.concatLists (lib.catAttrs "vdevArgs" (lib.attrValues cfg.pools))));
 
 
     }) (let ## Implement »cfg.extraInitrdPools«:
 
         # All pools that have at least one dataset that (explicitly or implicitly) has a key to be loaded from »/run/keystore-.../zfs/« have to be imported in the initramfs while the keystore is open (but only if the keystore is not disabled):
-        keystorePools = lib.optionals (config.boot.initrd.luks.devices?"keystore-${hash}") (lib.mapAttrsToList (name: _: lib.head (lib.splitString "/" name)) (lib.filterAttrs (name: { props, ... }: if props?keylocation then lib.fun.startsWith "file:///run/keystore-${hash}/" props.keylocation else config.${setup}.keystore.keys?"zfs/${name}") cfg.datasets));
+        keystorePools = lib.optionals (config.boot.initrd.luks.devices?${config.setup.keystore.name}) (lib.mapAttrsToList (name: _: lib.head (lib.splitString "/" name)) (lib.filterAttrs (name: { props, ... }: if props?keylocation then lib.fun.startsWith "file:///run/${config.setup.keystore.name}/" props.keylocation else config.setup.keystore.keys?"zfs/${name}") cfg.datasets));
     in {
-        ${setup}.zfs.extraInitrdPools = keystorePools;
+        setup.zfs.extraInitrdPools = keystorePools;
 
         boot.initrd.systemd.services = lib.fun.mapMerge (pool: { "zfs-import-${pool}" = let
             service = config.systemd.services."zfs-import-${pool}" or null;
@@ -117,7 +113,7 @@ in {
             (builtins.removeAttrs service [ "restartTriggers" "reloadTriggers" ])
             // { requiredBy = addPrefix service.requiredBy; before = addPrefix service.before; }
         )) (lib.mkIf (builtins.elem pool keystorePools) (
-            rec { after = [ "systemd-cryptsetup@keystore\\x2d${hash}.service" ]; wants = after; } # without this, the keystore's password prompt fails
+            rec { after = [ "systemd-cryptsetup@${utils.escapeSystemdPath config.setup.keystore.name}.service" ]; wants = after; } # without this, the keystore's password prompt fails
         )) ]; }) cfg.extraInitrdPools;
 
 
@@ -175,8 +171,8 @@ in {
         ensure-datasets-for = filterBy: zfsPackage: extraUtils: ''( if [ ! "''${IN_NIXOS_ENTER:-}" ] && [ -e ${zfsPackage}/bin/zfs ] ; then
             ${lib.concatStrings (map (pool: ''
                 expected=${lib.escapeShellArg (builtins.toJSON (lib.mapAttrs (n: v: v.props // (if v.permissions != { } then { ":permissions" = v.permissions; } else { })) (lib.filterAttrs (path: _: path == pool || lib.fun.startsWith "${pool}/" path) cfg.datasets)))}
-                if [ "$(${zfsPackage}/bin/zfs get -H -o value nixos-${setup}:applied-datasets ${pool})" != "$expected" ] ; then
-                    ${(ensure-datasets zfsPackage extraUtils).script} / ${lib.escapeShellArg (filter pool)} && ${zfsPackage}/bin/zfs set nixos-${setup}:applied-datasets="$expected" ${pool}
+                if [ "$(${zfsPackage}/bin/zfs get -H -o value nixos-setup:applied-datasets ${pool})" != "$expected" ] ; then
+                    ${(ensure-datasets zfsPackage extraUtils).script} / ${lib.escapeShellArg (filter pool)} && ${zfsPackage}/bin/zfs set nixos-setup:applied-datasets="$expected" ${pool}
                 fi
             '') (poolNames filterBy))}
         fi )'';
@@ -195,8 +191,8 @@ in {
             serviceConfig.Type = "oneshot";
             script = ''
                 expected=${lib.escapeShellArg expected}
-                if [ "$(${zfsPackage}/bin/zfs get -H -o value nixos-${setup}:applied-datasets ${pool.name})" != "$expected" ] ; then
-                    ${(ensure-datasets zfsPackage extraUtils).script} ${if initrd then "/sysroot" else "/"} ${lib.escapeShellArg (filter pool.name)} && ${zfsPackage}/bin/zfs set nixos-${setup}:applied-datasets="$expected" ${pool.name}
+                if [ "$(${zfsPackage}/bin/zfs get -H -o value nixos-setup:applied-datasets ${pool.name})" != "$expected" ] ; then
+                    ${(ensure-datasets zfsPackage extraUtils).script} ${if initrd then "/sysroot" else "/"} ${lib.escapeShellArg (filter pool.name)} && ${zfsPackage}/bin/zfs set nixos-setup:applied-datasets="$expected" ${pool.name}
                 fi
             '';
         } // (lib.optionalAttrs (!initrd) {
@@ -210,7 +206,7 @@ in {
         boot.initrd.systemd.services = lib.mkIf systemdInitrd (lib.fun.mapMerge (pool: ensure-datasets-service pool true) (lib.attrValues cfg.pools));
         boot.initrd.systemd.storePaths = lib.mkIf (anyPool "autoApplyDuringBoot") (let deps = ensure-datasets "/" "/"; in [ "${pkgs.pkgsStatic.bash}/bin/bash" deps.script ] ++ deps.scripts ++ (lib.filter (v: lib.isStringLike v && lib.hasPrefix builtins.storeDir v) (lib.attrValues deps.vars))); # TODO: using pkgsStatic.bash may not be necessary here
         boot.initrd.supportedFilesystems = lib.mkIf (anyPool "autoApplyDuringBoot") [ "zfs" ];
-        ${setup}.zfs.extraInitrdPools = (poolNames "autoApplyDuringBoot");
+        setup.zfs.extraInitrdPools = (poolNames "autoApplyDuringBoot");
 
         systemd.services = lib.fun.mapMerge (pool: ensure-datasets-service pool false) (lib.attrValues cfg.pools);
 
@@ -219,7 +215,7 @@ in {
 
         # Disable this module in VMs without filesystems:
         lib.mkIf (options.virtualisation?useDefaultFilesystems) { # (»nixos/modules/virtualisation/qemu-vm.nix« is imported, i.e. we are building a "vmVariant")
-            ${setup}.zfs.enable = lib.mkIf config.virtualisation.useDefaultFilesystems (lib.mkVMOverride false);
+            setup.zfs.enable = lib.mkIf config.virtualisation.useDefaultFilesystems (lib.mkVMOverride false);
         }
 
     ) ];

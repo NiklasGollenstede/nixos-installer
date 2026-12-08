@@ -5,7 +5,6 @@
     nixpkgs = { url = "github:NixOS/nixpkgs/nixos-26.05"; };
     functions = { url = "github:NiklasGollenstede/nix-functions"; inputs.nixpkgs.follows = "nixpkgs"; };
     systems.url = "github:nix-systems/default-linux";
-    config.url = "path:./example/defaultConfig";
 
 }; outputs = inputs: let patches = {
 

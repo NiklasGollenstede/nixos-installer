@@ -17,7 +17,7 @@ function do-disk-setup { # 1: diskPaths
         if [[ ${args[keystore]:-} ]] ; then
             if [[ ! -d ${args[keystore]} ]] ; then echo "Specified --keystore path »${args[keystore]}« does not exist or is not a directory." 1>&2 ; \return 1 ; fi
         else
-            args[keystore]=/run/keystore-@{config.networking.hostName!hashString.sha256:0:8}
+            args[keystore]=/run/@{config.setup.keystore.name}
             if [[ ${args[skip-formatting]:-} ]] ; then
                 mount-keystore-default || return
             else

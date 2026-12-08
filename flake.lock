@@ -1,16 +1,5 @@
 {
   "nodes": {
-    "config": {
-      "locked": {
-        "path": "./example/defaultConfig",
-        "type": "path"
-      },
-      "original": {
-        "path": "./example/defaultConfig",
-        "type": "path"
-      },
-      "parent": []
-    },
     "functions": {
       "inputs": {
         "nixpkgs": [
@@ -49,7 +38,6 @@
     },
     "root": {
       "inputs": {
-        "config": "config",
         "functions": "functions",
         "nixpkgs": "nixpkgs",
         "systems": "systems"

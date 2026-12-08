@@ -12,12 +12,11 @@ This module allows for the composition of the installer from multiple script, wh
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: moduleArgs@{ config, options, pkgs, lib, modulesPath, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) installer;
     types = moduleArgs.lib.types;
-    cfg = config.${installer}; opts = options.${installer};
+    cfg = config.installer; opts = options.installer;
 in {
 
-    options = { ${installer} = {
+    options = { installer = {
         scripts = lib.mkOption {
             description = ''
                 Attrset of bash scripts defining functions that do installation and maintenance operations.
@@ -65,9 +64,7 @@ in {
     }; };
 
     config = {
-        ${installer} = {
-            scripts = lib.mapAttrs (name: path: lib.mkOptionDefault { inherit path; order = 750; }) (lib.self.setup-scripts);
-        };
+        installer.scripts = lib.mapAttrs (name: path: lib.mkOptionDefault { inherit path; order = 750; }) (lib.self.setup-scripts);
         virtualisation.exec-vm.installer.config = { ... }: {
             _file = "${dirname}/installer.nix";
             config.virtualisation.host.pkgs = cfg.pkgs.buildPackages;

@@ -1,7 +1,6 @@
 dirname: inputs: let
     lib = inputs.functions.lib.__internal__; # (our flake exports the result of calling a function defined here that returns a lib thing, which is probably why importing our own lib would result in an infinite recursion)
     inherit (inputs.functions.lib) forEachSystem getModulesFromInputs getNixFiles getOverlaysFromInputs importWrapped mapMerge mapMergeUnique mergeAttrsUnique withOverride; # trace;
-    inherit (inputs.config.rename) installer; prefaceName = inputs.config.rename.preface;
 
     #callModule = module: args: module ((lib.mapAttrs (name: default: null) (lib.functionArgs module)) // { inherit args; });
 
@@ -16,7 +15,7 @@ dirname: inputs: let
     getPreface = inputs: moduleArgs: mainModule: name: let
         args = { config = null; options = null; pkgs = null; lib = null; utils = null; name = null; nodes = null; extraModules = null; modulesPath = null; modulesVersion = null; } // { inherit inputs; } // moduleArgs // { name = name; };
         config = getModuleConfig mainModule inputs args;
-    in config.${prefaceName} or { };
+    in config.preface or { };
 
     getFlakeDir = input: error: if input != null && input.outPath == input.sourceInfo.outPath || lib.hasPrefix input.sourceInfo.outPath input.outPath then input.outPath else throw error;
 
@@ -79,7 +78,7 @@ in rec {
     }; in args));
 
     # Given either a list (or attr set) of »files« (paths to ».nix« or ».nix.md« files or dirs with »default.nix« files in them) or a »dir« path (and optionally a list of base names to »exclude« from it), this builds the NixOS configuration for each host (per file) in the context of all configs provided.
-    # If »files« is an attr set, exactly one host with the attribute's name as hostname is built for each attribute. Otherwise, the _default_ is to build for one host per configuration file, named as the file name without extension or the sub-directory name, but setting »${prefaceName}.instances« can override this to build the same configuration for those multiple names instead (the specific »name« is passed as additional »moduleArgs« to the modules and can thus be used to adjust the config per instance).
+    # If »files« is an attr set, exactly one host with the attribute's name as hostname is built for each attribute. Otherwise, the _default_ is to build for one host per configuration file, named as the file name without extension or the sub-directory name, but setting »preface.instances« can override this to build the same configuration for those multiple names instead (the specific »name« is passed as additional »moduleArgs« to the modules and can thus be used to adjust the config per instance).
     # All other arguments are as specified by »mkSystemsFlake« and are passed to »mkNixosConfiguration«.
     mkNixosConfigurations = args@{
         configs ? (
@@ -111,7 +110,7 @@ in rec {
                 prefix = (args.nixosArgs.prefix or [ ]) ++ ((args.prefix or (_: [ ])) name);
             };
             extraModules = (args.extraModules or [ ]) ++ [ { imports = [ (args: {
-                options.${prefaceName} = {
+                options.preface = {
                     instances = lib.mkOption { description = "List of host names to instantiate this host config for, instead of just for the file name."; type = lib.types.listOf lib.types.str; readOnly = true; } // (lib.optionalAttrs (!preface?instances) { default = instances; });
                     id = lib.mkOption { description = "This system's ID. If set, »mkSystemsFlake« will ensure that the ID is unique among all »moduleArgs.nodes«."; type = lib.types.nullOr (lib.types.either lib.types.int lib.types.str); readOnly = true; apply = id: if id == null then null else toString id; } // (lib.optionalAttrs (!preface?id) { default = null; });
                     overrideSystemArgs = lib.mkOption { description = "Function that may override any of the arguments to »mkNixosConfiguration«."; type = lib.types.functionTo lib.types.attrs; readOnly = true; } // (lib.optionalAttrs (!preface?overrideSystemArgs) { default = args: args; });
@@ -127,7 +126,7 @@ in rec {
             ids = mapMerge (name: node: { "${getId node name}" = name; }) withId;
         in builtins.removeAttrs withId (builtins.attrValues ids);
     in if duplicate != { } then (
-        throw "»${prefaceName}.id«s are not unique! The following hosts share their IDs with some other host: ${builtins.concatStringsSep ", " (builtins.attrNames duplicate)}"
+        throw "»preface.id«s are not unique! The following hosts share their IDs with some other host: ${builtins.concatStringsSep ", " (builtins.attrNames duplicate)}"
     ) else systems;
 
     # Builds a system of NixOS hosts and exports them, plus »apps« and »devShells« to manage them, as flake outputs.
@@ -168,7 +167,7 @@ in rec {
         otherArgs = (builtins.removeAttrs args [ "hosts" "moduleInputs" "overlayInputs" "renameOutputs" "asDefaultPackage" ]) // {
             inherit inputs modules overlays moduleArgs nixosSystem modulesVersion buildPlatform extraModules prefix;
             nixosArgs = (args.nixosArgs or { }) // { modules = (args.nixosArgs.modules or [ ]) ++ [ { imports = [ (args: {
-                ${installer}.outputName = rename args.config._module.args.name;
+                installer.outputName = rename args.config._module.args.name;
             }) ]; _file = "${dirname}/nixos.nix#mkSystemsFlake-extraModule"; } ]; };
         };
         nixosConfigurations = if builtins.isList hosts then mergeAttrsUnique (map (hosts: mkNixosConfigurations (otherArgs // hosts)) hosts) else mkNixosConfigurations (otherArgs // hosts);
@@ -217,26 +216,26 @@ in rec {
         #differentPlatform = !(lib.systems.equals (lib.systems.elaborate setupPlatform) args.system.config.nixpkgs.hostPlatform);
         differentPlatform = setupPlatform != args.system.config.nixpkgs.hostPlatform.system;
         # If override in the line below is missing, make sure to apply the `../../patches/nixpkgs/pkgs-overridable.patch` (or `../../patches/nixpkgs/better-nixpkgsFun.patch`) to `inputs.nixpkgs`:
-        setupPlatformPkgs = if !differentPlatform then args.system.config.${installer}.pkgs else (args.system.config.${installer}.pkgs.mkPkgs or args.system.config.${installer}.pkgs.override) { localSystem = setupPlatform; crossSystem = null; };
+        setupPlatformPkgs = if !differentPlatform then args.system.config.installer.pkgs else (args.system.config.installer.pkgs.mkPkgs or args.system.config.installer.pkgs.override) { localSystem = setupPlatform; crossSystem = null; };
 
         pkgs = if args.pkgs or null != null then args.pkgs else setupPlatformPkgs;
         system = if args.pkgs or null != null || differentPlatform then args.system.extendModules { modules = [ {
             virtualisation.exec-vm.installer.config.virtualisation.host.pkgs = lib.mkForce pkgs; # (ths enables full virtualization of the target CPU architecture requested for the installation by the system)
             #installer.pkgs = lib.mkForce pkgs; # (this would also replace the pkgs inside the build VM)
         } ]; } else args.system;
-        scripts = system.config.${installer}.build.scripts.override (old: { context = old.context // { native = pkgs; }; }); # (depending on the above, this override may or may not actually change anything)
+        scripts = system.config.installer.build.scripts.override (old: { context = old.context // { native = pkgs; }; }); # (depending on the above, this override may or may not actually change anything)
         originalSystemScripts = if args.pkgs or null != null || differentPlatform then writeSystemScripts { inherit (args) system; inherit name; } else "";
 
         description = ''
             Call per-host setup and maintenance commands. Most importantly, »install-system«.
         '';
-        ownPath = if (system.config.${installer}.outputName != null) then "nix run REPO#${system.config.${installer}.outputName} --" else builtins.placeholder "out";
+        ownPath = if (system.config.installer.outputName != null) then "nix run REPO#${system.config.installer.outputName} --" else builtins.placeholder "out";
         usageLine = ''
             Usage:
                 %s [sudo] [bash] [--FLAG[=value]]... [--] [COMMAND [ARG]...]
 
-                ${lib.optionalString (system.config.${installer}.outputName != null) ''
-                    Where »REPO« is the path to the flake repo exporting this system (»${system.config.${installer}.outputName}«) using »mkSystemsFlake«.
+                ${lib.optionalString (system.config.installer.outputName != null) ''
+                    Where »REPO« is the path to the flake repo exporting this system (»${system.config.installer.outputName}«) using »mkSystemsFlake«.
                 ''}    If the first argument (after the first »--«) is »sudo«, then the program will re-execute itself as root using sudo (minus that »sudo« argument).
                 If the (then) first argument is »bash«, or if there are no (more) arguments, it will execute an interactive shell with the »COMMAND«s (bash functions and exported Nix values used by them) sourced.
                 If a »FLAG« »--command« is supplied, then the first positional argument (»COMMAND«) is »eval«ed as bash instructions, otherwise the first argument should be one of the »COMMAND«s below, which will be called with the positional CLI »ARG«s as arguments.
@@ -337,7 +336,7 @@ in rec {
             argv=( "''${argv[@]:1}" ) ; "$entry" "''${argv[@]}" || exit
         fi
     '').overrideAttrs (old: {
-        passthru = old.passthru // builtins.removeAttrs (system.config.${installer}.build.scripts) [ "__toString" ];
+        passthru = old.passthru // builtins.removeAttrs (system.config.installer.build.scripts) [ "__toString" ];
     });
 
 }

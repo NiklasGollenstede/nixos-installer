@@ -27,7 +27,7 @@ See `nix run .#$hostname -- --help` for options and more commands.
 ```nix
 #*/# end of MarkDown, beginning of NixOS config flake input:
 dirname: inputs: { config, pkgs, lib, name, modulesPath, ... }: let lib = inputs.self.lib.__internal__; in let
-    hash = builtins.substring 0 8 (builtins.hashString "sha256" name);
+    hash = config.setup.temproot.labelSuffix; # (the keystore and boot partition have their own »name« options, using the same hash by default)
 in { preface = { # (any »preface« options have to be defined here)
     instances = [ "explicit-fs" "erofs" "complex-fs" "minimal-setup" "encrypted" "multi-disk-raidz" "rpi" "rpi-cross" "fake-rpi" ]; # Generate multiple variants of this host, with these »name«s.
 }; imports = [ ({ ## Hardware

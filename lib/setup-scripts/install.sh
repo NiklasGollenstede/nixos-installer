@@ -56,7 +56,7 @@ function prepare-installer {
     fi
     if [[ ${args[vm]:-} ]] ; then exec-in-qemu install-system || return ; \exit 0 ; fi
 
-    if [[ -e "/run/keystore-@{config.networking.hostName!hashString.sha256:0:8}" ]] ; then echo "Keystore »/run/keystore-@{config.networking.hostName!hashString.sha256:0:8}/« is already open. Close it and remove the mountpoint before running the installer." 1>&2 ; \return 1 ; fi
+    if [[ -e "/run/@{config.setup.keystore.name}" ]] ; then echo "Keystore »/run/@{config.setup.keystore.name}/« is already open. Close it and remove the mountpoint before running the installer." 1>&2 ; \return 1 ; fi
 
     # (partitions are checked in »partition-disks« once the target devices are known)
     local luksName ; for luksName in "@{!config.boot.initrd.luks.devices!catAttrSets.device[@]}" ; do
@@ -148,7 +148,7 @@ function install-system-to {( set -u # 1: mnt, 2?: topLevel
     @{native.util-linux}/bin/mount tmpfs -t tmpfs $mnt/run || exit ; prepend_trap "@{native.util-linux}/bin/umount -l $mnt/run" EXIT || exit # If there isn't anything mounted here, »activate« will mount a tmpfs (inside »nixos-enter«'s private mount namespace). That would hide the additions below.
     [[ -e $mnt/etc/NIXOS ]] || touch $mnt/etc/NIXOS || exit # for »nixos-enter«
     [[ -e $mnt/etc/mtab ]] || ln -sfn /proc/mounts $mnt/etc/mtab || exit
-    ln -sT $( realpath $targetSystem ) $mnt/run/current-system || exit
+    #ln -sT $( realpath $targetSystem ) $mnt/run/current-system || exit # With static/overlay etc, the activation script for it only fires if »/run/current-system/etc« is not already the target system's »/etc«, so don't link it beforehand.
     #mkdir -p /nix/var/nix/db # »nixos-containers« requires this but nothing creates it before nix is used. BUT »nixos-enter« screams: »/nix/var/nix/db exists and is not a regular file.«
     mkdir -p -m 0755 $mnt/run/user && mkdir -p -m 0700 $mnt/run/user/0 || exit # XDG_RUNTIME_DIR
 
@@ -204,6 +204,7 @@ function install-system-to {( set -u # 1: mnt, 2?: topLevel
         else
             ( set +x ; echo "[1;32mInstallation done![0m This shell is in a chroot in the mounted system for inspection. Exiting the shell will unmount the system." 1>&2 )
         fi
+        rm -f $mnt/run/current-system # (see above)
         IN_NIXOS_INSTALLER=1 LC_ALL=C PATH=@{native.busybox}/bin:$PATH:@{native.util-linux}/bin @{native.nixos-install-tools-no-doc}/bin/nixos-enter --root $mnt -- /nix/var/nix/profiles/system/sw/bin/bash -c 'source /etc/set-environment ; NIXOS_INSTALL_BOOTLOADER=1 CHROOT_DIR="'"$mnt"'" mnt=/ exec "'"$self"'" bash' || exit # +o monitor
     fi
 

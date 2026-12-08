@@ -13,7 +13,6 @@ To delete previous files, one could: have a list of old files, read that as keys
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: moduleArgs@{ config, options, pkgs, lib, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) setup;
     types = moduleArgs.lib.types;
     cfg = config.boot.loader.extra-files;
     targetMount = let path = lib.findFirst (path: config.fileSystems?${path}) "/" (lib.fun.parentPaths cfg.targetDir); in config.fileSystems.${path};

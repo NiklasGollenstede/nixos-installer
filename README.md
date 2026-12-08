@@ -41,7 +41,7 @@ The [`installer`](./modules/installer.nix.md) module composes the [`setup-script
 
 [`example/hosts/example`](./example/hosts/example.nix.md) provides some NixOS host definitions that demonstrate different types of disk setups.
 
-[`example/`](./example/) further contains an example for customizing the [installation](./example/lib/install.sh.md) script for the hosts, and this flake's [default config](./example/defaultConfig/flake.nix).
+[`example/`](./example/) further contains an example for customizing the [installation](./example/lib/install.sh.md) script for the hosts.
 
 
 ## License

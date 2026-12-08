@@ -9,7 +9,6 @@ TBD
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: let lib = inputs.self.lib.__internal__; hostModule = moduleArgs@{ config, options, pkgs, modulesPath, noUserModules, ... }: let
-    #prefix = inputs.config.prefix;
     types = moduleArgs.lib.types;
     #cfg = config.virtualisation.exec-vm;
 in {

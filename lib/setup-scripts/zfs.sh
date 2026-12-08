@@ -155,13 +155,10 @@ function ensure-datasets {
 
 ## Given the name (»datasetPath«) of a ZFS dataset, this deducts crypto-related options from the declared keys (»config.setup.keystore.keys."zfs/..."«).
 function get-zfs-crypt-props { # 1: datasetPath, 2?: name_cryptProps, 3?: name_cryptKey, 4?: name_cryptRoot
-    local hash=@{config.networking.hostName!hashString.sha256:0:8}
-    local keystore=${args[keystore]:-/run/keystore-@{config.networking.hostName!hashString.sha256:0:8}}
+    local keystore=${args[keystore]:-/run/@{config.setup.keystore.name}}
     local -n __cryptProps=${2:-props} ; local -n __cryptKey=${3:-cryptKey} ; local -n __cryptRoot=${4:-cryptRoot}
 
-    local name=$1 ; {
-        if [[ $name == */* ]] ; then local pool=${name/\/*/}/ ; local path=/${name/$pool/} ; else local pool=$name/ ; local path= ; fi
-    } ; local key=${pool/-$hash'/'/}$path # strip hash from pool name
+    local name=$1
 
     __cryptKey='' ; __cryptRoot=''
     if [[ @{config.setup.keystore.keys[zfs/$name]:-} ]] ; then

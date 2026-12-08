@@ -28,18 +28,21 @@ Any number of other devices may thus specify paths in the keystore as keylocatio
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: moduleArgs@{ config, pkgs, lib, utils, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) setup installer;
     types = moduleArgs.lib.types;
-    cfg = config.${setup}.keystore;
+    cfg = config.setup.keystore;
     systemdInitrd = lib.versionAtLeast moduleArgs.lib.trivial.release "26.11" || config.boot.initrd.systemd.enable; # (scripted initrd and the option were removed in 26.11)
-    hash = builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName);
     keystore = "/run/${cfg.name}";
+    bootkey = "bootkey-${lib.removePrefix "keystore-" cfg.name}";
     keystoreKeys = lib.attrValues (lib.filterAttrs (n: v: lib.fun.startsWith "luks/${cfg.name}/" n) cfg.keys);
 in {
 
-    options = { ${setup}.keystore = {
+    options = { setup.keystore = {
         enable = lib.mkEnableOption "the use of a keystore partition to unlock various things during early boot";
-        name = lib.mkOption { type = types.str; readOnly = true; default = "keystore-${hash}"; };
+        name = lib.mkOption { description = ''
+            The keystore's partition label and LUKS device name (and the name of its mount point in »/run/«).
+            The label of the USB key partition (see ».unlockMethods.usbPartition«) is this with the »keystore-« prefix replaced by »bootkey-«.
+            Should contain a host-dependent ID; defaults to »keystore-« plus a shortened hash over the host name.
+        ''; type = types.strMatching "^[a-zA-Z0-9_-]+$"; default = "keystore-${builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName)}"; defaultText = lib.literalExpression ''"keystore-''${builtins.substring 0 8 (builtins.hashString "sha256" config.networking.hostName)}"''; };
         enableLuksGeneration = (lib.mkEnableOption "the generation of a LUKS mapper configuration for each »luks/*/0« entry in ».keys«") // { default = true; example = false; };
         keys = lib.mkOption { description = "Keys declared to be generated during installation and then exist in the keystore for unlocking disks and such. See »${dirname}/keystore.nix.md« for much more information."; type = types.attrsOf (types.either (types.nullOr types.str) (types.attrsOf types.str)); default = { }; apply = keys: (
             lib.fun.mapMergeUnique (usage: methods: if methods == null then { } else if builtins.isString methods then { "${usage}" = methods; } else lib.fun.mapMerge (slot: method: if method == null then { } else { "${usage}/${slot}" = method; }) methods) keys
@@ -55,14 +58,14 @@ in {
     config = let
     in lib.mkIf (cfg.enable) (lib.mkMerge [ ({
 
-        ${setup}.keystore.keys."luks/${cfg.name}/0" = lib.mkOptionDefault "hostname"; # (This is the only key that the setup scripts unconditionally require to be declared.)
+        setup.keystore.keys."luks/${cfg.name}/0" = lib.mkOptionDefault "hostname"; # (This is the only key that the setup scripts unconditionally require to be declared.)
         assertions = [ {
             assertion = cfg.keys?"luks/${cfg.name}/0";
             message = ''At least one key (»0«) for »luks/${cfg.name}« must be specified!'';
         } ];
 
     }) ({ ## Declare LUKS devices for all LUKS keys:
-        ${setup}.keystore.enableLuksGeneration = lib.mkIf (config.virtualisation.useDefaultFilesystems or false) (lib.mkVMOverride false);
+        setup.keystore.enableLuksGeneration = lib.mkIf (config.virtualisation.useDefaultFilesystems or false) (lib.mkVMOverride false);
     }) (lib.mkIf (cfg.enableLuksGeneration) {
 
         boot.initrd.luks.devices = (lib.fun.mapMerge (key: let
@@ -77,7 +80,7 @@ in {
             label = builtins.substring 5 ((builtins.stringLength key) - 7) key;
         in if label == cfg.name || (!config.boot.initrd.luks.devices?${label}) then { } else { "systemd-cryptsetup@${utils.escapeSystemdPath label}" = rec {
             overrideStrategy = "asDropin"; # (could this be set via a x-systemd.after= crypttab option?)
-            after = [ "systemd-cryptsetup@keystore\\x2d${hash}.service" ]; wants = after; # (this may be implicit if systemd knew about the /run/keystore-... mount point)
+            after = [ "systemd-cryptsetup@${utils.escapeSystemdPath cfg.name}.service" ]; wants = after; # (this may be implicit if systemd knew about the /run/keystore-... mount point)
         }; }) (lib.fun.filterMatching ''^luks/.*/0$'' (lib.attrNames cfg.keys)));
 
 
@@ -85,8 +88,8 @@ in {
 
         fileSystems.${keystore} = { fsType = "vfat"; device = "/dev/mapper/${cfg.name}"; options = [ "ro" "nosuid" "nodev" "noexec" "noatime" "umask=0277" "noauto" ]; formatArgs = [ ]; };
 
-        ${setup}.disks.partitions.${cfg.name} = { type = lib.mkDefault "8309"; order = lib.mkDefault 1375; disk = lib.mkDefault "primary"; size = lib.mkDefault "32M"; };
-        ${installer}.commands.postFormat = ''( : 'Copy the live keystore to its primary persistent location:'
+        setup.disks.partitions.${cfg.name} = { type = lib.mkDefault "8309"; order = lib.mkDefault 1375; disk = lib.mkDefault "primary"; size = lib.mkDefault "32M"; };
+        installer.commands.postFormat = ''( : 'Copy the live keystore to its primary persistent location:'
             tmp=$(mktemp -d) && ${pkgs.util-linux}/bin/mount "/dev/mapper/${cfg.name}" $tmp && trap "${pkgs.util-linux}/bin/umount $tmp && rmdir $tmp" EXIT &&
             cp --recursive --preserve=mode -T ''${args[keystore]:-${keystore}}/ $tmp/ || exit
         ) || exit'';
@@ -98,7 +101,7 @@ in {
 
         boot.initrd.luks.devices.${cfg.name}.keyFile = lib.mkMerge [
             (lib.mkIf (cfg.unlockMethods.trivialHostname && !cfg.unlockMethods.usbPartition) "${pkgs.writeText "hostname" config.networking.hostName}") # (only one »keyFile« is possible; the hostname can still be typed in)
-            (lib.mkIf (cfg.unlockMethods.usbPartition) "/dev/disk/by-partlabel/bootkey-${hash}")
+            (lib.mkIf (cfg.unlockMethods.usbPartition) "/dev/disk/by-partlabel/${bootkey}")
         ];
         boot.initrd.systemd.storePaths = lib.mkIf (cfg.unlockMethods.trivialHostname && systemdInitrd) [ "${pkgs.writeText "hostname" config.networking.hostName}" ];
 
@@ -132,7 +135,7 @@ in {
         '');
     in {
         boot.initrd.systemd.services = {
-            "systemd-cryptsetup@keystore\\x2d${hash}" = {
+            "systemd-cryptsetup@${utils.escapeSystemdPath cfg.name}" = {
                 overrideStrategy = "asDropin"; # i.e., these overwrite systemd's defaults:
                 serviceConfig.ExecStart = lib.mkIf (cfg.unlockMethods.pinThroughYubikey) [ "" "${unlockWithYubikey}" ];
                 postStart = ''

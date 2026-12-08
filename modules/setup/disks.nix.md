@@ -10,15 +10,14 @@ Options to declare devices and partitions to be picked up by the installer scrip
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: moduleArgs@{ config, pkgs, lib, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) installer setup;
     types = moduleArgs.lib.types // {
         guid = moduleArgs.lib.types.strMatching ''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'';
     };
-    cfg = config.${setup}.disks; globalConfig = config;
-    fsType2tool = let pkgs = config.${installer}.pkgs; in { vfat = pkgs.dosfstools; ext4 = pkgs.e2fsprogs.bin; f2fs = pkgs.f2fs-tools; btrfs = pkgs.btrfs-progs; xfs = pkgs.xfsprogs; }; # squashfs = pkgs.squashfsTools; erofs = pkgs.erofs-utils;
+    cfg = config.setup.disks; globalConfig = config;
+    fsType2tool = let pkgs = config.installer.pkgs; in { vfat = pkgs.dosfstools; ext4 = pkgs.e2fsprogs.bin; f2fs = pkgs.f2fs-tools; btrfs = pkgs.btrfs-progs; xfs = pkgs.xfsprogs; }; # squashfs = pkgs.squashfsTools; erofs = pkgs.erofs-utils;
 in {
 
-    options.${setup} = { disks = {
+    options = { setup.disks = {
         devices = lib.mkOption {
             description = "Set of disk devices that this host will be installed on.";
             type = lib.fun.types.attrsOfSubmodules ({ name, ... }: { options = {
@@ -69,18 +68,18 @@ in {
         partitioning = lib.mkOption { description = "The resulting disk partitioning as »sgdisk --backup --print« per disk."; type = types.package; readOnly = true; internal = true; };
     }; };
 
-    config.${setup} = {
+    config = {
         # (Don't) create all devices referenced by partitions: (The problem with this is that all device attributes depend on the partition attributes, and it would thus be impossible to have a dependency in reverse (e.g. a partition's size based on the disk size).)
-        #disks.devices = lib.genAttrs (lib.catAttrs "disk" config.${setup}.disks.partitionList) (name: { });
+        #disks.devices = lib.genAttrs (lib.catAttrs "disk" config.setup.disks.partitionList) (name: { });
 
-        disks.fileSystems = lib.mapAttrs (_: fs: {
+        setup.disks.fileSystems = lib.mapAttrs (_: fs: {
             inherit (fs) device fsType formatArgs;
             formatProg = lib.mkIf (fsType2tool ? ${fs.fsType}) (lib.mkOptionDefault "${fsType2tool.${fs.fsType}}/bin/mkfs.${fs.fsType}");
         }) (lib.filterAttrs (_: fs: (
             (builtins.match ''^/dev/(disk/by-partlabel/|mapper/).+$'' fs.device) != null
         )) config.fileSystems);
 
-        disks.partitioning = let
+        setup.disks.partitioning = let
             partition-disk = { name = "partition-disk"; text = lib.fun.extractBashFunction (builtins.readFile lib.self.setup-scripts.disk) "partition-disk"; };
             esc = lib.escapeShellArg; native = pkgs.buildPackages;
         in pkgs.runCommand "partitioning-${config.networking.hostName}" { } ''

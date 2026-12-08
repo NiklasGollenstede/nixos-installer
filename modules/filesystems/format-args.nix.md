@@ -7,7 +7,6 @@
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: moduleArgs@{ config, pkgs, lib, utils, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) preMountCommands;
     types = moduleArgs.lib.types;
 in {
 

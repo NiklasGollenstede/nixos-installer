@@ -16,7 +16,6 @@ This uses the same implementation as `boot.loader.generic-extlinux-compatible` t
 ```nix
 #*/# end of MarkDown, beginning of NixOS module:
 dirname: inputs: moduleArgs@{ config, options, pkgs, lib, modulesPath, ... }: let lib = inputs.self.lib.__internal__; in let
-    inherit (inputs.config.rename) setup;
     types = moduleArgs.lib.types;
     cfg = config.boot.loader.extlinux;
     targetMount = let path = lib.findFirst (path: config.fileSystems?${path}) "/" (lib.fun.parentPaths cfg.targetDir); in config.fileSystems.${path};
@@ -73,7 +72,7 @@ in {
             '';
         } ];
 
-        ${setup}.bootpart = { enable = lib.mkDefault true; mountpoint = lib.mkDefault cfg.targetDir; };
+        setup.bootpart = { enable = lib.mkDefault true; mountpoint = lib.mkDefault cfg.targetDir; };
         boot.loader.extlinux.allowInstableTargetPart = lib.mkForce false;
         boot.loader.extlinux.extraConfig = lib.mkBefore (lib.concatStringsSep "\n" (lib.mapAttrsToList (key: value: "${key} ${value}") cfg.extraSettings));
 
